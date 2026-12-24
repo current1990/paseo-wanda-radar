@@ -1,13 +1,42 @@
 import type { Item } from "../shared/radar";
 
 type Ref = { id: string; workspaceId?: string };
+export type AttentionCandidate = {
+  id: string;
+  workspaceId: string;
+  background: boolean;
+  cwd: string;
+  requiresAttention: boolean;
+  attentionReason: "finished" | "error" | "permission" | null;
+  backgroundWork: { count: number };
+};
+export function isInternalPluginPath(cwd: string) {
+  return /(?:^|[\\/])\.paseo[\\/]plugin-data(?:[\\/]|$)/.test(cwd);
+}
+export function extraAttentionKind(
+  agent: AttentionCandidate,
+  workspace: { background: boolean; waiting: boolean },
+): "critical" | "normal" | null {
+  if (!agent.requiresAttention || agent.background || workspace.background || isInternalPluginPath(agent.cwd)) {
+    return null;
+  }
+  if (agent.attentionReason === "error" || agent.attentionReason === "permission") return "critical";
+  if (agent.backgroundWork.count > 0 && !workspace.waiting) return null;
+  return "normal";
+}
 export function match(row: Item, agents: readonly Ref[]) {
   const hits = agents.filter(a => row.agentId ? a.id.startsWith(row.agentId)
     : !!row.workspaceId && row.workspaceId === a.workspaceId);
   return hits.length === 1 ? hits[0].id : undefined;
 }
 
-export function project(items: Item[], agents: readonly Ref[], attention: readonly Ref[], errors: readonly Ref[]) {
+export function project(
+  items: Item[],
+  agents: readonly Ref[],
+  attention: readonly Ref[],
+  errors: readonly Ref[],
+  extraCandidates: readonly Ref[] = attention,
+) {
   const flagged = new Set([...attention, ...errors].map(a => a.id));
   const managed = new Set<string>();
   const rows = items.map(item => {
@@ -17,12 +46,14 @@ export function project(items: Item[], agents: readonly Ref[], attention: readon
   });
   const urgent = rows.filter(i => i.section === "handed" ||
     (i.section === "radar" && i.due) || (i.section === "running" && i.alert));
+  const extraList = extraCandidates.filter(a => !managed.has(a.id));
   return {
     urgent: urgent.sort((a, b) => Number(b.due) - Number(a.due)),
     running: rows.filter(i => i.section === "running" && !i.alert),
     far: rows.filter(i => i.section === "radar" && !i.due),
     done: rows.filter(i => i.section === "done"),
-    extra: attention.filter(a => !managed.has(a.id)).length,
+    extra: extraList.length,
+    extraTarget: extraList[0]?.id,
   };
 }
 export type Row = ReturnType<typeof project>["urgent"][number];

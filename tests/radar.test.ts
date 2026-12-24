@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { items, readRadar } from "../server/wanda";
-import { badge, destination, displayTime, match, project, sidebarState } from "../client/model";
+import { badge, destination, displayTime, extraAttentionKind, isInternalPluginPath, match, project, sidebarState, type AttentionCandidate } from "../client/model";
 import { refresh, watch, type Item } from "../shared/radar";
 
 const now = new Date(2026, 11, 23, 12, 59).getTime();
@@ -272,4 +272,36 @@ test("active sidebar row cannot open a second popover", () => {
     row.onPress();
   }
   assert.equal(count, 2);
+});
+
+test("standing heartbeats and plugin helpers stay quiet while errors and permissions break through", () => {
+  const base: AttentionCandidate = {
+    id: "54eb0824-full", workspaceId: "wks_patrol", background: false,
+    cwd: "/home/demo/repo", requiresAttention: true, attentionReason: "finished",
+    backgroundWork: { count: 1 },
+  };
+  assert.equal(isInternalPluginPath("/home/demo/.paseo/plugin-data/better-paseo/title-helper"), true);
+  assert.equal(isInternalPluginPath("C:\\Users\\demo\\.paseo\\plugin-data\\helper"), true);
+  assert.equal(isInternalPluginPath("/home/demo/repo"), false);
+  // Standing heartbeat finishing normally is silenced; active waiting shell is kept.
+  assert.equal(extraAttentionKind(base, { background: false, waiting: false }), null);
+  assert.equal(extraAttentionKind(base, { background: false, waiting: true }), "normal");
+  // Error or permission prompt on a standing heartbeat breaks through as critical.
+  assert.equal(extraAttentionKind({ ...base, attentionReason: "error" }, { background: false, waiting: false }), "critical");
+  assert.equal(extraAttentionKind({ ...base, attentionReason: "permission" }, { background: false, waiting: false }), "critical");
+  // Background workspaces and plugin-data helpers are always ignored.
+  assert.equal(extraAttentionKind({ ...base, attentionReason: "error" }, { background: true, waiting: false }), null);
+  assert.equal(extraAttentionKind({ ...base, cwd: "/home/demo/.paseo/plugin-data/better-paseo/title-helper", attentionReason: "error", backgroundWork: { count: 0 } }, { background: false, waiting: false }), null);
+  // Plain unmanaged finished session remains normal.
+  assert.equal(extraAttentionKind({ ...base, backgroundWork: { count: 0 } }, { background: false, waiting: false }), "normal");
+});
+
+test("project uses filtered extra candidates and exposes first target while keeping managed promotions", () => {
+  const patrol = { id: "54eb0824-full" };
+  const broken = { id: "9999aaaa-full" };
+  const view = project(rows, [live, patrol, broken], [live, patrol, broken], [], [broken]);
+  assert.equal(view.running.length, 0);
+  assert.equal(view.urgent.filter(r => r.alert).length, 1);
+  assert.equal(view.extra, 1);
+  assert.equal(view.extraTarget, broken.id);
 });

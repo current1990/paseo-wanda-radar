@@ -9,7 +9,7 @@ import { refresh, type Item, type Snapshot } from "../shared/radar";
 import { chatWidth } from "./width";
 import { assistantName, assistantQuery } from "./cc";
 import { preferences, savePreference } from "./preferences";
-import { badge, destination, displayTime, project, sidebarState, type Row } from "./model";
+import { badge, destination, displayTime, extraAttentionKind, project, sidebarState, type Row } from "./model";
 
 type Store = { useData(): Snapshot | undefined; update(data: Snapshot): void };
 
@@ -17,14 +17,19 @@ function useRadar(hostId: string, data?: Snapshot) {
   const hosts = [hostId];
   const groups = useAgents({ hosts, groupBy: a => a.workspaceId });
   const agents = groups.flatMap(g => g.items.map(a => ({ id: a.id, workspaceId: g.key })));
+  const bgWorkspaces = new Set(useWorkspaces({ hosts, where: w => w.background }).map(w => w.id));
+  const waitingWorkspaces = new Set(useWorkspaces({ hosts, where: w => w.indicator === "waiting" }).map(w => w.id));
+  const wsState = (id: string) => ({ background: bgWorkspaces.has(id), waiting: waitingWorkspaces.has(id) });
   const attention = useAgents({ hosts, where: a => !a.background && a.requiresAttention });
-  const errors = useAgents({ hosts, where: a => a.status === "error" });
-  return project(data?.items ?? [], agents, attention, errors);
+  const errors = useAgents({ hosts, where: a => a.requiresAttention && a.attentionReason === "error" });
+  const extraCritical = useAgents({ hosts, where: a => extraAttentionKind(a, wsState(a.workspaceId)) === "critical" });
+  const extraNormal = useAgents({ hosts, where: a => extraAttentionKind(a, wsState(a.workspaceId)) === "normal" });
+  return project(data?.items ?? [], agents, attention, errors, [...extraCritical, ...extraNormal]);
 }
 
 export function WorkspaceBadge({ items, hostId }: { items: Item[]; hostId: string }) {
   const flagged = useAgents({ hosts: [hostId], where: a =>
-    a.workspaceId === items[0].workspaceId && (a.requiresAttention || a.status === "error") });
+    a.workspaceId === items[0].workspaceId && a.requiresAttention });
   const props = badge(items, flagged.map(a => ({ id: a.id, workspaceId: items[0].workspaceId })));
   return props && <WorkspaceRowBadge {...props} />;
 }
@@ -124,7 +129,7 @@ export function RadarView(props: RadarProps) {
   const [width, setWidth] = useState(0);
   const [chat, setChat] = useState<boolean>();
   const data = useData();
-  const { urgent, running, far, done, extra } = useRadar(host.id, data);
+  const { urgent, running, far, done, extra, extraTarget } = useRadar(host.id, data);
   const workspaces = assistant.workspaces;
   const reload = useRpc(refresh);
   const [expanded, expand] = useState(false);
@@ -143,19 +148,20 @@ export function RadarView(props: RadarProps) {
     finally { setBusy(false); }
   }
 
+  async function openPath(path: string | null) {
+    if (!path) return;
+    try {
+      await openExternalUrl("paseo://h/" + encodeURIComponent(host.id) + "/" + path);
+      if (!props.full) props.close();
+    } catch { setError("无法打开该会话或工作区"); }
+  }
+
   function renderRow(row: Row, index: number) {
     const path = destination(row, workspaces);
-    async function jump() {
-      if (!path) return;
-      try {
-        await openExternalUrl("paseo://h/" + encodeURIComponent(host.id) + "/" + path);
-        if (!props.full) props.close();
-      } catch { setError("无法打开该会话或工作区"); }
-    }
     const marker = row.due ? "⏰ " : row.alert ? "⚡ " : "";
     const stamp = displayTime(row, data?.daemonDate);
     const time = stamp && !row.title.includes(stamp) ? stamp + " · " : "";
-    return <Pressable key={index} disabled={!path} onPress={jump} accessibilityRole={path ? "link" : "text"}
+    return <Pressable key={index} disabled={!path} onPress={() => void openPath(path)} accessibilityRole={path ? "link" : "text"}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: pressed ? c.surface2 : c.surface1, padding: full ? 12 : 8,
         borderWidth: 1, borderColor: c.border, borderRadius: 8 })}>
@@ -177,6 +183,7 @@ export function RadarView(props: RadarProps) {
   const message = [error, ...(data?.notices ?? [])].filter(Boolean).join(" · ");
   const synced = data?.synced ? new Date(data.synced).toTimeString().slice(0, 8) : "未同步";
   const pending = extra > 0 && data?.synced && !data.unavailable.includes("now") ? extra : 0;
+  const pendingPath = extraTarget ? "agent/" + encodeURIComponent(extraTarget) : null;
   const refreshButton = (
     <Pressable accessibilityRole="button" accessibilityLabel="刷新" disabled={busy} onPress={sync} style={{ padding: 9 }}>
       <Icon name="RefreshCw" size={16} color={busy ? c.accent : c.foregroundMuted} />
@@ -199,8 +206,12 @@ export function RadarView(props: RadarProps) {
           <Text style={{ ...normal, fontSize: theme.fontSize?.xl ?? 20, fontWeight: "600" }}>任务雷达 · 全景</Text>
           <Text numberOfLines={1} style={small}>仅只读 · 变更请对话 {assistant.name}　{synced}</Text>
         </View>
-        {pending > 0 && <Text style={{ ...small, color: c.statusWarning, backgroundColor: c.surface1,
-          paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16 }}>⚡ {pending} 个未纳管会话待处理</Text>}
+        {pending > 0 && <Pressable disabled={!pendingPath} onPress={() => void openPath(pendingPath)}
+          accessibilityRole={pendingPath ? "link" : "text"}
+          style={({ pressed }) => ({ backgroundColor: pressed ? c.surface2 : c.surface1,
+            paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16 })}>
+          <Text style={{ ...small, color: c.statusWarning }}>⚡ {pending} 个未纳管会话待处理{pendingPath ? " ↗" : ""}</Text>
+        </Pressable>}
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showChat }}
           onPress={() => setChat(!showChat)} style={{ padding: 8, maxWidth: "50%" }}>
           <Text numberOfLines={1} style={small}>{showChat ? "收起" : "对话"} {assistant.name}</Text>
@@ -243,7 +254,10 @@ export function RadarView(props: RadarProps) {
     <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingVertical: 12 }}>
       {notice}
       {decisions}
-      {pending > 0 && <Text numberOfLines={1} style={{ ...small, marginBottom: 12 }}>⚡ 另有 {pending} 个未纳管会话待处理</Text>}
+      {pending > 0 && <Pressable disabled={!pendingPath} onPress={() => void openPath(pendingPath)}
+        accessibilityRole={pendingPath ? "link" : "text"} style={{ marginBottom: 12 }}>
+        <Text numberOfLines={1} style={small}>⚡ 另有 {pending} 个未纳管会话待处理{pendingPath ? " ↗" : ""}</Text>
+      </Pressable>}
       {machines}
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => expand(!expanded)}
         style={{ paddingVertical: 7 }}>
