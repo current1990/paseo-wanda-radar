@@ -5,7 +5,7 @@ import type { Item, Snapshot } from "../shared/radar";
 
 type Topic = "now" | "assistant-radar";
 const envelope = z.object({
-  kind: z.literal("ok"), exists: z.literal(true), truncated: z.literal(false),
+  kind: z.literal("ok"), exists: z.boolean(), truncated: z.boolean(),
   topic: z.string(), text: z.string(), version: z.string().min(1),
 });
 
@@ -28,28 +28,25 @@ function timing(line: string, now: number) {
 // Strip display noise only after extracting navigation and timing from the original line.
 function progress(summary: string) {
   return summary
-    .replace(/[（(][^()（）]*(?:wks_|\b[a-f0-9]{8}\b|\.md\b|[a-z_.-][\w.-]*\/[\w.-]+|[\w-]{32})[^()（）]*[）)]/gi, "")
-    .replace(/(?:源码|参见|见|参考)?\s*(?:(?:[a-z_.-][\w.-]*\/)[^\s，。；（）()]+|[\w.-]+\.md\b)/gi, "")
-    .replace(/(?:agent(?:Id)?[ :=]*)?(?:wks_[a-z0-9]+|\b[a-f0-9]{8}\b)/gi, "")
-    .replace(/[（(]\s*[）)]/g, "").replace(/\s+([，。、；）])/g, "$1")
-    .replace(/[，、·]{2,}/g, "，").replace(/^[，。、·\s]+|[；;].*$/g, "").replace(/\s+/g, " ").trim();
+    .replace(/[（(]\s*(?:wks_[a-z0-9]+|(?:agent(?:Id)?[ :=]*)?[a-f0-9]{8}\b)(?:\s*·\s*[^（）()；;，]+)?\s*[）)]/gi, "")
+    .replace(/(?:源码|参见|见|参考)?\s*([^\s，。、；;：:（）()·,]+)/gu, (original, token: string) =>
+      /^(?:[.~]?\/|[^/]+\/[^/]+\/[^/])|\.(?:md|tsx?|py|json|ya?ml|sh)$/i.test(token) ? "" : original)
+    .replace(/(?:agent(?:Id)?[ :=]*)?(?:wks_[a-z0-9]+|\b(?!20\d{6}\b)[a-f0-9]{8}\b)/gi, "")
+    .replace(/[（(][\s·]*[）)]/g, "").replace(/\s+([，。、；）])/g, "$1")
+    .replace(/[，、·]{2,}/g, "，").replace(/^[，。、·\s]+/, "").replace(/\s+/g, " ").trim();
 }
 
 function parse(line: string, section: Item["section"], now: number): Item {
-  const clean = line.replace(/[`*]/g, "").replace(/https?:\/\/[^\s）]+/g, "").trim();
+  const clean = line.replace(/[`*]/g, "").replace(/https?:\/\/[^\s）;；，。]+/g, "").trim();
   const bold = line.match(/^\*\*(.+?)\*\*/)?.[1];
-  const [head, ...body] = clean.split(/：|: +/);
-  const detail = body.join(" ").trim();
-  const generic = /open thread|time-sensitive follow-up/i.test(head) && detail;
-  const subject = detail.replace(/^20\d{6} +/, "").split(/[，。；—（]/)[0];
-  const title = bold ?? (generic ? subject : head.replace(/ *[（(].*?[）)]。?$/, ""));
-  const summary = generic ? detail.slice(detail.indexOf(subject) + subject.length).replace(/^[，—]+/, "") : detail;
+  const [head, detail = ""] = clean.split(/(?:：|: +)(.*)/, 2);
+  const title = bold ?? head.replace(/ *[（(](?:until |wks_|[a-f0-9]{8}\b)[^）)]*[）)]。?$/i, "");
   // A heartbeat ID can precede the agent it wakes. Exclude heartbeat IDs and compact dates.
   const pointers = clean.replace(/Heartbeat +[a-f0-9]{8}\b/gi, "").replace(/\b20\d{6}\b/g, "");
   const agentId = pointers.match(/(?:唤醒|总控|agent(?:Id)?|wks_[a-z0-9]+)[ :：=（(·]*(\b[a-f0-9]{8}\b)/i)?.[1]
     ?? pointers.match(/\b[a-f0-9]{8}\b/i)?.[0];
   return {
-    section, title: title.slice(0, 52), summary: progress(summary).slice(0, 100),
+    section, title: title.slice(0, 52), summary: progress(detail),
     workspaceId: clean.match(/wks_[a-z0-9]+/)?.[0], agentId: agentId?.toLowerCase(),
     pr: clean.match(/PR\s*#\d+/i)?.[0], ...timing(clean, now),
     warning: /异常|限额|失败|报错/.test(clean),
@@ -81,29 +78,47 @@ export function items(text: string, topic: Topic, now: number) {
   return rows;
 }
 
+function failure(error: unknown) {
+  const e = error as { code?: unknown; killed?: boolean };
+  if (e?.code === "ENOENT") return ["ENOENT", "找不到 wanda 命令"];
+  if (e?.code === "ETIMEDOUT" || e?.killed) return ["ETIMEDOUT", "读取超时"];
+  if (e?.code === "EACCES") return ["EACCES", "无权执行 wanda"];
+  if (typeof e?.code === "number") return ["EXIT_" + e.code, "wanda 命令执行失败"];
+  return ["INVALID_RESPONSE", "读取失败或返回格式异常"];
+}
+
 export async function readRadar(read = wanda, now = Date.now()) {
-  const topics = ["now", "assistant-radar"] as const;
-  async function load(topic: Topic) {
-    try {
-      const data = envelope.parse(JSON.parse(await read(topic)));
-      if (data.topic === topic) return { version: data.version, rows: items(data.text, topic, now) };
-    } catch { /* Never expose CLI output or memory in errors. */ }
-    return { version: "", rows: [] };
-  }
-  const results: Awaited<ReturnType<typeof load>>[] = [];
-  for (const topic of topics) {
-    let result = await load(topic);
-    if (!result.version) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-      result = await load(topic);
+  const date = new Date(now);
+  const daemonDate = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map(n => String(n).padStart(2, "0")).join("-");
+  const snapshot: Snapshot = { items: [], synced: now, daemonDate, unavailable: [], notices: [] };
+  const versions: string[] = [];
+  for (const topic of ["now", "assistant-radar"] as const) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const data = envelope.parse(JSON.parse(await read(topic)));
+        if (data.topic !== topic) throw Error();
+        if (data.exists) {
+          snapshot.items.push(...items(data.text, topic, now));
+          if (data.truncated) snapshot.notices.push(topic + " 内容较长已截断");
+        }
+        versions.push(data.exists ? data.version : "missing");
+        break;
+      } catch (error) {
+        const [code, reason] = failure(error);
+        // Never log the original error, which may include stderr, paths or memory.
+        console.error("[radar]", topic, code);
+        if (!attempt && code !== "ENOENT" && code !== "EACCES") {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          continue;
+        }
+        versions.push("");
+        snapshot.unavailable.push(topic);
+        snapshot.notices.push(topic + "：" + reason);
+        break;
+      }
     }
-    results.push(result);
   }
-  const snapshot: Snapshot = {
-    items: results.flatMap(r => r.rows), synced: now,
-    unavailable: topics.filter((_, i) => !results[i].version),
-  };
-  // A deadline can cross the 24-hour boundary without either version changing.
-  const key = JSON.stringify([...results.map(r => r.version), snapshot.items.map(i => i.due)]);
+  const key = JSON.stringify([versions, daemonDate, snapshot.notices, snapshot.items.map(i => i.due)]);
   return { key, snapshot };
 }

@@ -33,11 +33,16 @@ export function destination(row: Row, workspaces: readonly Ref[]) {
   return workspace ? "workspace/" + encodeURIComponent(workspace.id) : null;
 }
 
-export function displayTime(row: Item, now = new Date()) {
+export function sidebarState(screenId: string | undefined, open: () => void) {
+  const active = screenId === "overview";
+  return { active, onPress: () => { if (!active) open(); } };
+}
+
+export function displayTime(row: Item, daemonDate?: string) {
   if (!row.due || !row.time) return row.time;
   const [date, clock] = row.time.split(" ");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return row.time;
-  const today = new Date(date + "T00:00").toDateString() === now.toDateString();
+  const today = date === daemonDate;
   return today ? clock ?? "今天" : [date.slice(5), clock].filter(Boolean).join(" ");
 }
 
@@ -47,10 +52,9 @@ export function badge(items: Item[], flagged: readonly Ref[]) {
   const row = warning ?? active.find(i => i.section === "handed") ?? active[0];
   if (!row) return null;
   const handed = row.section === "handed";
-  let summary = row.summary.replace(/[。！？]+$/, "").replace(/（未提交）/, "");
-  if (row.pr && /等.*复审/.test(summary) && /合并/.test(summary)) summary = row.pr + " 等复审合并";
-  const action = summary.match(/待验收|待审阅?|待拍板|待确认|待处理|待复核|待合并/);
-  const status = action?.[0].replace("待审阅", "待审") ?? (warning ? "⚡" : handed ? "待拍板" : "进行中");
+  const summary = row.summary.replace(/[。！？]+$/, "");
+  const action = summary.match(/(?:^|[，、·]\s*)(待验收|待审阅?|待拍板|待确认|待处理|待复核|待合并)(?=$|[，、·\s])/);
+  const status = action?.[1].replace("待审阅", "待审") ?? (warning ? "⚡" : handed ? "待拍板" : "进行中");
   const detail = (action ? summary.replace(action[0], "") : summary).replace(/^[，、·\s]+|[，、·\s]+$/g, "");
   const label = Array.from(detail ? status + " · " + detail : status);
   return {

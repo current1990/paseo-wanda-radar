@@ -8,8 +8,8 @@ import { AgentChat, Icon, ScrollView, SidebarRow, WorkspaceRowBadge } from "@get
 import { refresh, type Item, type Snapshot } from "../shared/radar";
 import { chatWidth } from "./width";
 import { assistantName, assistantQuery } from "./cc";
-import { preferences } from "./settings";
-import { badge, destination, displayTime, project, type Row } from "./model";
+import { preferences, savePreference } from "./preferences";
+import { badge, destination, displayTime, project, sidebarState, type Row } from "./model";
 
 type Store = { useData(): Snapshot | undefined; update(data: Snapshot): void };
 
@@ -29,14 +29,15 @@ export function WorkspaceBadge({ items, hostId }: { items: Item[]; hostId: strin
   return props && <WorkspaceRowBadge {...props} />;
 }
 
-export function Header({ theme, host, openPopover, useData, update }: PluginSidebarItemProps & Store) {
+export function Header({ theme, host, currentScreen, openPopover, useData, update }: PluginSidebarItemProps & Store) {
   const data = useData();
   const { urgent } = useRadar(host.id, data);
   const clocks = urgent.filter(i => i.due).length;
   const c = theme.colors;
   const size = theme.fontSize?.sm ?? 12;
-  return <SidebarRow icon="Radar" onPress={() => openPopover(props =>
-    <RadarView {...props} useData={useData} update={update} />)}
+  const row = sidebarState(currentScreen?.screenId, () => openPopover(props =>
+    <RadarView {...props} useData={useData} update={update} />));
+  return <SidebarRow icon="Radar" {...row}
     trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       <Text style={{ fontSize: size, color: urgent.length ? c.statusDanger : c.foregroundMuted,
         backgroundColor: c.surface2, fontWeight: "600", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
@@ -72,39 +73,45 @@ function AssistantChat({ assistant, theme }: {
   </View>;
 }
 
-let preferredWidth: number | undefined;
 // React Native Web supports the resize cursor beyond native ViewStyle's cursor union.
 const gripStyle = Platform.OS === "web" ? { cursor: "col-resize" as ViewStyle["cursor"], userSelect: "none" } : null;
 
 function ChatPane({ width, theme, children }: {
   width: number; theme: PluginScreenProps["theme"]; children: ReactNode;
 }) {
-  const [preferred, setPreferred] = useState(preferredWidth);
+  const settings = useSettings(preferences);
+  const saved = settings.status === "ready" ? settings.values.chatWidth : undefined;
+  const [preferred, setPreferred] = useState<number>();
   const [dragging, setDragging] = useState(false);
   const pan = useMemo(() => {
     let start = 0;
-    const finish = () => setDragging(false);
+    let moved: number | undefined;
+    function finish() {
+      setDragging(false);
+      if (moved !== undefined && moved !== start) void savePreference(settings, { chatWidth: moved });
+    }
     return PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onPanResponderGrant(event) {
         if (Platform.OS === "web") event.preventDefault();
-        start = chatWidth(width, preferredWidth);
+        moved = undefined;
+        start = chatWidth(width, saved);
         setDragging(true);
       },
       onPanResponderMove(_, { dx }) {
-        preferredWidth = chatWidth(width, start, dx);
-        setPreferred(preferredWidth);
+        moved = chatWidth(width, start, dx);
+        setPreferred(moved);
       },
       onPanResponderRelease: finish,
       onPanResponderTerminate: finish,
     });
-  }, [width]);
+  }, [width, saved, settings.status === "ready" && settings.revision]);
   return <>
     {width > 0 && <View {...pan.panHandlers} style={[gripStyle, { width: 8, marginLeft: 8, alignItems: "center" }]}>
       <View pointerEvents="none" style={{ flex: 1, width: 1,
         backgroundColor: dragging ? theme.colors.accent : theme.colors.border }} />
     </View>}
-    <View style={width ? { width: chatWidth(width, preferred) } : { flex: 1 }}>{children}</View>
+    <View style={width ? { width: chatWidth(width, preferred ?? saved) } : { flex: 1 }}>{children}</View>
   </>;
 }
 
@@ -146,7 +153,7 @@ export function RadarView(props: RadarProps) {
       } catch { setError("无法打开该会话或工作区"); }
     }
     const marker = row.due ? "⏰ " : row.alert ? "⚡ " : "";
-    const stamp = displayTime(row);
+    const stamp = displayTime(row, data?.daemonDate);
     const time = stamp && !row.title.includes(stamp) ? stamp + " · " : "";
     return <Pressable key={index} disabled={!path} onPress={jump} accessibilityRole={path ? "link" : "text"}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6,
@@ -167,7 +174,7 @@ export function RadarView(props: RadarProps) {
       {rows.map(renderRow)}
     </View>;
   }
-  const unavailable = data?.unavailable.join("、");
+  const message = [error, ...(data?.notices ?? [])].filter(Boolean).join(" · ");
   const synced = data?.synced ? new Date(data.synced).toTimeString().slice(0, 8) : "未同步";
   const pending = extra > 0 && data?.synced && !data.unavailable.includes("now") ? extra : 0;
   const refreshButton = (
@@ -175,8 +182,8 @@ export function RadarView(props: RadarProps) {
       <Icon name="RefreshCw" size={16} color={busy ? c.accent : c.foregroundMuted} />
     </Pressable>
   );
-  const notice = !!(error || unavailable) && <Text style={{ ...small, color: c.statusWarning }}>
-    {error || unavailable + " 暂不可用"}</Text>;
+  const notice = !!message && <Text style={{ ...small, color: c.statusWarning }}>
+    {message}</Text>;
   const decisions = section("待我拍板 / 今日死线", c.statusDanger, urgent);
   const machines = section(full ? "机器在途 / 等待中" : "机器在途", c.statusSuccess, running);
 

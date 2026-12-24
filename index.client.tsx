@@ -22,7 +22,7 @@ export default function contribute(client: PluginClientContext) {
   let stopped = false;
   function offline() {
     if (stopped || retry) return;
-    update({ items: [], synced: 0, unavailable: ["Wanda"] });
+    update({ items: [], synced: 0, daemonDate: "", notices: ["Wanda 暂不可用"], unavailable: ["Wanda"] });
     retry = setTimeout(() => { retry = undefined; stream = connect(); }, 10_000);
   }
   function connect() {

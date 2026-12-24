@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { items, readRadar } from "../server/wanda";
-import { badge, destination, displayTime, match, project } from "../client/model";
+import { badge, destination, displayTime, match, project, sidebarState } from "../client/model";
 import { refresh, watch, type Item } from "../shared/radar";
 
 const now = new Date(2026, 11, 23, 12, 59).getTime();
@@ -56,9 +56,9 @@ test("same versions deduplicate until deadline crosses threshold", async () => {
   assert.notEqual(first.key, (await readRadar(read, now)).key);
   assert.notEqual(first.key, (await readRadar(async t => json(t).replace("a".repeat(64), "b".repeat(64)), now - 1)).key);
 });
-test("CLI rejection, missing, truncated, malformed or wrong topic degrade independently", async () => {
-  for (const invalid of ["{", json("now"), json("assistant-radar").replace('"exists":true', '"exists":false'),
-    json("assistant-radar").replace('"truncated":false', '"truncated":true'), ""]) {
+test("CLI rejection, malformed or wrong topic degrade independently", async t => {
+  t.mock.method(console, "error", () => {});
+  for (const invalid of ["{", json("now"), ""]) {
     const { snapshot } = await readRadar(async t => {
       if (t === "now") return json(t);
       if (!invalid) throw Error("ENOENT");
@@ -113,7 +113,8 @@ test("workspace-only entry resolves only an unambiguous session", () => {
   assert.equal(project([item], [ref], [ref], []).urgent.length, 1);
   assert.equal(match(item, [ref, { ...extra, workspaceId: "wks_1" }]), undefined);
 });
-test("transient CLI failure retries once and reads are serialized", async () => {
+test("transient CLI failure retries once and reads are serialized", async t => {
+  t.mock.method(console, "error", () => {});
   const calls: string[] = [];
   const result = await readRadar(async t => {
     calls.push(t);
@@ -137,7 +138,7 @@ test("badge and subtitle omit references and title", () => {
   const [row] = items("## Handed Off to Alex\n- **工作区标题**：报告完成，见 plan.md，等反馈（见 report.md）。", "now", now);
   assert.equal(row.summary, "报告完成，等反馈。");
   assert.equal(badge([row], [])?.label, "待拍板 · 报告完成，等反馈");
-  const [other] = items("## Running / Waiting\n- **标题**：源码 sample-repo/project，测试通过（wks_zzz · 1234abcd）。", "now", now);
+  const [other] = items("## Running / Waiting\n- **标题**：源码 sample-repo/src/project，测试通过（wks_zzz · 1234abcd）。", "now", now);
   assert.equal(other.summary, "测试通过。");
   assert.equal(badge([other], [])?.label, "进行中 · 测试通过");
 });
@@ -148,14 +149,14 @@ test("pending verbs and empty summaries never repeat the title or status", () =>
   assert.equal(badge([hand], [])?.label, "待审");
   assert.equal(badge([{ ...hand, summary: "" }], [])?.label, "待拍板");
   assert.equal(badge([{ ...run, summary: "等待 Codex 复审，0 意见自动合并。" }], [])?.label,
-    "进行中 · PR #42 等复审合并");
+    "进行中 · 等待 Codex 复审，0…");
 });
-test("local date controls compact deadline stamps across midnight and year end", () => {
+test("daemon date controls compact deadline stamps across midnight and year end", () => {
   const [row] = items(radar, "assistant-radar", now);
-  assert.equal(displayTime(row, new Date(2026, 11, 24, 0, 1)), "12:59");
-  assert.equal(displayTime(row, new Date(now)), "12-24 12:59");
-  assert.equal(displayTime(row, new Date(2027, 0, 1)), "12-24 12:59");
-  assert.equal(displayTime({ ...row, time: "2026-12-24" }, new Date(2026, 11, 24)), "今天");
+  assert.equal(displayTime(row, "2026-12-24"), "12:59");
+  assert.equal(displayTime(row, "2026-12-23"), "12-24 12:59");
+  assert.equal(displayTime(row, "2027-01-01"), "12-24 12:59");
+  assert.equal(displayTime({ ...row, time: "2026-12-24" }, "2026-12-24"), "今天");
   assert.equal(displayTime(run), "03:35");
 });
 
@@ -202,4 +203,73 @@ test("generic cleanup keeps progress and removes arbitrary paths without changin
 test("progress counts survive removal of metadata", () => {
   const [row] = items("## Running\n- **Tests**: 已通过（12/12）（wks_sample · 1234abcd）。", "now", now);
   assert.equal(row.summary, "已通过（12/12）。");
+});
+
+test("technical terms, parenthetical text and both semicolons survive intact", () => {
+  const detail = "HTTP/2（CI/CD）；支持 iOS/Android 和 TCP/IP; 等待验收（未提交）";
+  const [row] = items("- open thread: " + detail, "assistant-radar", now);
+  assert.equal(row.title, "open thread");
+  assert.equal(row.summary, detail);
+  assert.equal(badge([{ ...run, summary: "复审（未提交）" }], [])?.label, "进行中 · 复审（未提交）");
+  assert.equal(badge([{ ...run, summary: "等复审；禁止合并" }], [])?.label, "进行中 · 等复审；禁止合并");
+});
+test("strip explicit paths, preserve ordinary two-part terms", () => {
+  for (const path of ["/opt/tmp", "./local", "~/notes", "repo/src/lib", "readme.md", "config.yaml",
+    "x.ts", "src/App.tsx", "a.py", "task.json", "a.yml", "start.sh"]) {
+    const [row] = items("- Task: CI/CD " + path + "；保留 team/project", "assistant-radar", now);
+    assert.equal(row.summary, "CI/CD；保留 team/project", path);
+  }
+});
+test("missing topics are clean, empty and never retried", async () => {
+  const calls: string[] = [];
+  const { snapshot } = await readRadar(async topic => {
+    calls.push(topic);
+    return JSON.stringify({ ...JSON.parse(json(topic)), exists: false, version: "missing" });
+  }, now);
+  assert.deepEqual(calls, ["now", "assistant-radar"]);
+  assert.deepEqual(snapshot.items, []);
+  assert.deepEqual(snapshot.notices, []);
+  assert.deepEqual(snapshot.unavailable, []);
+});
+test("truncation preserves usable rows and changes the watch key", async () => {
+  const normal = await readRadar(async topic => json(topic), now);
+  const partial = await readRadar(async topic => JSON.stringify({
+    ...JSON.parse(json(topic)), truncated: topic === "now",
+  }), now);
+  assert.deepEqual(partial.snapshot.items, normal.snapshot.items);
+  assert.deepEqual(partial.snapshot.unavailable, []);
+  assert.deepEqual(partial.snapshot.notices, ["now 内容较长已截断"]);
+  assert.notEqual(partial.key, normal.key);
+});
+test("CLI logs and notices contain only safe codes and human-readable reasons", async t => {
+  const log = t.mock.method(console, "error", () => {});
+  for (const [code, reason] of [["ENOENT", "找不到 wanda 命令"], ["ETIMEDOUT", "读取超时"], [7, "wanda 命令执行失败"]] as const) {
+    const { snapshot } = await readRadar(async topic => {
+      if (topic === "now") throw Object.assign(Error("/private/path"), { code, stderr: "SECRET" });
+      return json(topic);
+    }, now);
+    assert.deepEqual(snapshot.notices, ["now：" + reason]);
+    assert.deepEqual(log.mock.calls.at(-1)?.arguments, ["[radar]", "now", code === 7 ? "EXIT_7" : code]);
+    assert.doesNotMatch(JSON.stringify([snapshot, log.mock.calls.map(c => c.arguments)]), /private|SECRET/);
+  }
+});
+test("daemon midnight invalidates unchanged versions, independent of client date", async () => {
+  const midnight = new Date(2027, 0, 1).getTime();
+  const before = await readRadar(async t => json(t, ""), midnight - 1);
+  const after = await readRadar(async t => json(t, ""), midnight);
+  assert.equal(before.snapshot.daemonDate, "2026-12-31");
+  assert.equal(after.snapshot.daemonDate, "2027-01-01");
+  assert.notEqual(before.key, after.key);
+  const item = { ...hand, time: "2027-01-01 02:15", due: true };
+  assert.equal(displayTime(item, before.snapshot.daemonDate), "01-01 02:15");
+  assert.equal(displayTime(item, after.snapshot.daemonDate), "02:15");
+});
+test("active sidebar row cannot open a second popover", () => {
+  let count = 0;
+  for (const id of [undefined, "other", "overview"]) {
+    const row = sidebarState(id, () => count++);
+    assert.equal(row.active, id === "overview");
+    row.onPress();
+  }
+  assert.equal(count, 2);
 });

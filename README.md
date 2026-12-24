@@ -37,17 +37,18 @@
    - 点击带有关联工作区或会话指针的条目即可直达现场。
 3. **三栏全景大盘 + 右侧可拖拽主助理对话栏**
    - 点击浮层右上角 `展开 ↗` 进入响应式全景页（宽屏三栏并排、窄屏自动单栏，最近收尾默认折叠）；
-   - 右侧嵌入 Paseo 原生 `<AgentChat />` 对话栏，支持鼠标拖拽调宽（`340px–960px`）和一键收起，左手看全盘、右手直接向主助理下达指令。
+   - 右侧嵌入 Paseo 原生 `<AgentChat />` 对话栏，支持拖拽调宽和一键收起。松开分隔条后，Paseo 会在当前设备记住宽度。宽屏下最小 340px，最大为容器宽度的 60%，上限 960px。
 4. **严格纯只读与零额外成本**
    - 服务端仅调用本机 `wanda memory read --topic now --json` 与 `wanda memory read --topic assistant-radar --json`（有订阅时每 10 秒轮询，支持手动刷新）；
-   - **零写入口、零任务数据库、零后台 LLM 调用**，不绕过 Wanda 乐观锁，也不向任何外部服务上传数据。
+   - 雷达不写记忆、不建任务库、不在后台调用模型，也不向外部服务上传记忆。主动发送的对话走所选会话的提供方。
 
 ---
 
 ## 前置要求
 
 - **Paseo**：守护进程与客户端均为 `0.22.1` 及以上，且已启用插件（`pluginsEnabled: true`）。
-- **Wanda CLI**：运行 Paseo 守护进程的机器上可执行 `wanda` 命令，并能正常读取 `now` 与 `assistant-radar` 主题（推荐配合 `paseo-wanda-brain` 插件使用）。
+- **Wanda CLI**：运行 Paseo 守护进程的机器需能从 PATH 执行 `wanda` 并访问目标记忆。
+- **可选搭配** `paseo-wanda-brain` 位于 [robbin/wanda](https://github.com/robbin/wanda/tree/main/plugins/paseo-wanda-brain)，Paseo 官方插件市场包名为 `robbin/wanda-brain`。不安装它也可以用本机 Wanda CLI 读取任务，并按工作区名称或插件设置绑定已有的主助理会话。
 
 ---
 
@@ -70,6 +71,32 @@ paseo plugin ls paseo-wanda-radar
 ```
 
 确认状态为 `running` 且 `enabled: yes` 即可使用。
+
+### 最小记忆样例
+
+未初始化的主题按空列表显示，不会报错。请让主助理通过 Wanda 维护以下格式，替换示例中的任务、日期和指针。没有关联会话时可省略括号。刷新或等待约 10 秒即可看到变化。
+
+**`memory/now.md`**
+
+```markdown
+# Now
+## Running / Waiting
+- **协议升级**：已启用 HTTP/2；等待 CI/CD 测试（wks_demo1 · ab12cd34）
+## Handed Off
+- **发布窗口**：请确认是否周五发布（wks_demo2 · ef56ab78）
+## Just Completed
+- **导出修复**：已通过验收
+```
+
+**`memory/assistant-radar.md`**
+
+```markdown
+# Assistant Radar
+- **证书续期**（until 2027-03-15 16:00）：核对新证书并确认切换
+- **回访**：试用结束后收集反馈
+```
+
+每条占一行，标题和摘要用中文冒号或英文冒号加空格分开。摘要保留分号和双段技术词，清理明确的文件路径、工作区和会话指针。死线和“今天”都按守护进程本地时区判断。主题过长时显示已返回的条目并提示截断，读取失败时显示原因。
 
 ---
 

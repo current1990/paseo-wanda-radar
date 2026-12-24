@@ -13,8 +13,9 @@ wanda memory topics --json
 ```
 
 - 确认 CLI、守护进程和客户端均为 Paseo 0.22.1 或更高版本，守护进程正在运行。确认该机器上的 `wanda` 指向用户预期的 Wanda 工作区，守护进程也能从 PATH 找到它。主题列表必须返回有效 JSON。若失败，先修复环境，不要改为直接读取文件。
-- 查看 `paseo-wanda-brain` 是否为 `running`。若用户依靠它提供 Wanda 会话而它未运行，报告该情况。雷达读记忆只依赖 CLI，不要擅自安装或改动其他插件。
-- 查看守护进程状态中的 `home`，仅检查该目录下 `config.json` 的根字段 `pluginsEnabled`。缺失或为 false 时先停下，告知用户插件没有沙箱，后端可访问文件、进程、凭据和网络，客户端代码在 Paseo 中运行。请用户同意后通过 Paseo 的插件设置启用插件。
+- `paseo-wanda-brain` 来自 [robbin/wanda](https://github.com/robbin/wanda/tree/main/plugins/paseo-wanda-brain)，Paseo 官方插件市场包名为 `robbin/wanda-brain`。这是可选搭配，缺少它不阻塞安装。雷达通过本机 Wanda CLI 读取记忆，也能按工作区名或设备设置绑定现有主助理。不要擅自安装或修改其他插件。
+- 查看守护进程状态中的 `home`，仅检查该目录下 `config.json` 的根字段 `pluginsEnabled`。缺失或为 false 时先停下，告知用户插件没有沙箱，后端可访问文件、进程、凭据和网络，客户端代码在 Paseo 中运行。取得用户明确同意后，可通过 Paseo 的插件设置启用。
+- 手机或命令行场景下，如用户授权代开，在**目标守护进程所在机器**上把 `<daemon_home>/config.json` 的根字段改为 `"pluginsEnabled": true`，保留其他字段。这里的 `<daemon_home>` 必须取自上一步的 `home`。执行 `paseo reload --json` 并核对 `appliedPaths` 包含 `pluginsEnabled`。若列表为空，重新核对该字段和插件列表，不要修改手机或其他主机的同名文件。
 - 若已有 `paseo-wanda-radar`，先检查来源和状态。来源相符且已运行可跳到第 3 步。来源不同或已有本地开发副本时，不覆盖、不卸载，先请用户确认。
 
 ## Step 2　安装并检查插件
@@ -27,11 +28,20 @@ paseo plugin ls paseo-wanda-radar
 paseo plugin logs paseo-wanda-radar
 ```
 
-应看到 `running`、`enabled yes` 和 `Plugin ready`。若同一来源已安装但未启用，在授权范围内运行 `paseo plugin enable paseo-wanda-radar`。失败时检查日志和版本，不要重启守护进程。
+以 `paseo plugin ls` 显示 `running`、`enabled: yes` 且本次加载的 `paseo plugin logs` 无报错为准，无需匹配固定日志文本。若同一来源已安装但未启用，在授权范围内运行 `paseo plugin enable paseo-wanda-radar`。失败时检查日志和版本，不要重启守护进程。
 
 默认不需要设置。自动识别只考虑当前主机上未归档、非后台、非子代理的会话。优先选择提供方名称含 Wanda 的会话，其次匹配名为 CC、Assistant 或 Wanda 的工作区，同一优先级取最近活跃者。若有多个候选，先核对全景页显示的工作区和会话标题。需要指定时，进入「设置 → 插件 → 任务雷达 → 主助理工作区」，填入准确名称并保存。此项仅存于当前设备，留空恢复自动识别。指定名称不存在时不会切换到其他助理。
 
 ## Step 3　接入三层记忆
+
+**读写 L0**　以下两条命令均不带 `--topic`。仅由获授权的主助理执行。先读，确认结果完整、内容尚未存在，再把示例中的版本和文字替换为实际值。第二条是追加模板，不要原样执行。版本冲突时重读合并。
+
+```bash
+wanda memory read --json
+wanda memory write '{"expectedVersion":"<读取返回的完整 version>","op":"add","text":"\n<确认后的长期规则>\n"}' --json
+```
+
+**获取任务指针**　运行 `paseo ls --global --json`，按主机、工作区和会话名称核实目标。取同一条记录的 `workspaceId`（完整 `wks_...`）与 `id` 的前 8 位十六进制字符。也可以使用 Paseo MCP 工具返回的工作区和会话 ID。目录可能被多个工作区共用，不能仅凭路径匹配。前缀冲突时仅记录工作区，无法确认时省略指针。
 
 将以下规则块合并到现有 `BOT.md` 的工作流程部分，或将其作为长期记忆管理约定并入 `MEMORY.md`。只选一处，保留已有规则，避免重复。如目标由 Wanda 管理，必须先读版本并经 Wanda 接口合并。模板中的任务格式是示意，禁止把示例当作真实任务写入。
 
@@ -50,7 +60,7 @@ paseo plugin logs paseo-wanda-radar
 
 ## Step 4　仅初始化缺失主题并验收
 
-先分别在本机检查读取结果。已有主题即使为空也保留。权限错误、读取失败、截断或无效 JSON 都不能视为缺失。
+未初始化的主题默认显示为空，初始化是可选操作。先分别在本机检查读取结果。已有主题即使为空也保留。权限错误、读取失败、截断或无效 JSON 都不能视为缺失。
 
 ```bash
 wanda memory read --topic now --json

@@ -9,6 +9,7 @@ const item = z.object({
   warning: z.boolean(),
 });
 const snapshot = z.object({
+  daemonDate: z.string(), notices: z.array(z.string()),
   items: z.array(item), unavailable: z.array(z.string()), synced: z.number(),
 });
 export type Item = z.infer<typeof item>;
