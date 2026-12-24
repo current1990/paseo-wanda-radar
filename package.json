@@ -4,8 +4,11 @@
   "version": "0.0.0",
   "files": [
     "paseo-plugin.json",
+    "LICENSE",
     "OVERVIEW.md",
     "OVERVIEW.*.md",
+    "SETUP-FOR-AGENT.md",
+    "assets/",
     "index.client.ts",
     "index.client.tsx",
     "index.server.ts",

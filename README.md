@@ -4,6 +4,16 @@
 
 > Read-only task radar plugin for Paseo (`>=0.22.1`) powered by local `wanda` CLI memory topics (`now` and `assistant-radar`).
 
+### 界面预览
+
+**三栏全景大盘 + 右侧可拖拽主助理对话栏**
+
+![任务雷达三栏全景大盘](./assets/preview-panorama.png)
+
+**侧边栏工作区行内语义徽章 + 不切屏轻浮层速览**
+
+![任务雷达侧栏徽章与轻浮层速览](./assets/preview-popover.png)
+
 ---
 
 ## 为什么做这个插件

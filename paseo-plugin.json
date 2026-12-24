@@ -2,11 +2,22 @@
   "id": "paseo-wanda-radar",
   "name": "Task Radar",
   "description": "Read-only task radar for Wanda memory and Paseo sessions.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/preview-panorama.png",
+    "assets/preview-popover.png"
+  ],
   "translations": {
     "zh-CN": {
       "name": "任务雷达",
-      "description": "只读展示 Wanda 记忆中的任务、临近死线和 Paseo 会话状态。"
+      "description": "只读展示 Wanda 记忆中的任务、临近死线和 Paseo 会话状态。",
+      "media": [
+        "assets/preview-panorama.png",
+        "assets/preview-popover.png"
+      ]
     }
   },
-  "requirements": { "paseo": ">=0.22.1" }
+  "requirements": {
+    "paseo": ">=0.22.1"
+  }
 }
