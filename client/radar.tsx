@@ -9,7 +9,8 @@ import { refresh, type Item, type Snapshot } from "../shared/radar";
 import { chatWidth } from "./width";
 import { assistantName, assistantQuery } from "./cc";
 import { preferences, savePreference } from "./preferences";
-import { badge, destination, displayTime, extraAttentionKind, project, sidebarState, type Row } from "./model";
+import { useLive } from "./live";
+import { workspaceBadge, destination, displayTime, extraAttentionKind, project, sidebarState, type Row } from "./model";
 
 type Store = { useData(): Snapshot | undefined; update(data: Snapshot): void };
 
@@ -28,9 +29,8 @@ function useRadar(hostId: string, data?: Snapshot) {
 }
 
 export function WorkspaceBadge({ items, hostId }: { items: Item[]; hostId: string }) {
-  const flagged = useAgents({ hosts: [hostId], where: a =>
-    a.workspaceId === items[0].workspaceId && a.requiresAttention });
-  const props = badge(items, flagged.map(a => ({ id: a.id, workspaceId: items[0].workspaceId })));
+  const live = useLive(hostId, items[0].workspaceId!);
+  const props = workspaceBadge(items, live);
   return props && <WorkspaceRowBadge {...props} />;
 }
 

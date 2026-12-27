@@ -305,3 +305,14 @@ test("project uses filtered extra candidates and exposes first target while keep
   assert.equal(view.extra, 1);
   assert.equal(view.extraTarget, broken.id);
 });
+
+test("the final pointer wins over earlier workspace and agent references", () => {
+  for (const detail of ["归档旧工作区 wks_old", "已通知（wks_old · abcdf012）", "整理报告、文档、旧工作区 wks_old"]) {
+    const result = items("## Running\n- **清理**：" + detail + "（wks_new · 12345678）", "now", now);
+    assert.deepEqual(result.map(i => [i.title, i.workspaceId, i.agentId]), [["清理", "wks_new", "12345678"]]);
+  }
+  const [fallback] = items("## Running\n- **提醒**：wks_first 和 wks_second", "now", now);
+  assert.equal(fallback.workspaceId, "wks_first");
+  const [dated] = items("## Running\n- **提醒**：核对日期（wks_demo · 20261224）", "now", now);
+  assert.equal(dated.agentId, undefined);
+});

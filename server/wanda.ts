@@ -43,11 +43,14 @@ function parse(line: string, section: Item["section"], now: number): Item {
   const title = bold ?? head.replace(/ *[（(](?:until |wks_|[a-f0-9]{8}\b)[^）)]*[）)]。?$/i, "");
   // A heartbeat ID can precede the agent it wakes. Exclude heartbeat IDs and compact dates.
   const pointers = clean.replace(/Heartbeat +[a-f0-9]{8}\b/gi, "").replace(/\b20\d{6}\b/g, "");
-  const agentId = pointers.match(/(?:唤醒|总控|agent(?:Id)?|wks_[a-z0-9]+)[ :：=（(·]*(\b[a-f0-9]{8}\b)/i)?.[1]
+  // A trailing workspace/agent pair owns the row, even if the prose mentions older IDs.
+  const pair = Array.from(clean.matchAll(/(wks_[a-z0-9]+)\s*·\s*([a-f0-9]{8})\b/g)).at(-1);
+  const pairedAgent = pair && !/^20\d{6}$/.test(pair[2]) ? pair[2] : undefined;
+  const agentId = pairedAgent ?? pointers.match(/(?:唤醒|总控|agent(?:Id)?|wks_[a-z0-9]+)[ :：=（(·]*(\b[a-f0-9]{8}\b)/i)?.[1]
     ?? pointers.match(/\b[a-f0-9]{8}\b/i)?.[0];
   return {
     section, title: title.slice(0, 52), summary: progress(detail),
-    workspaceId: clean.match(/wks_[a-z0-9]+/)?.[0], agentId: agentId?.toLowerCase(),
+    workspaceId: pair?.[1] ?? clean.match(/wks_[a-z0-9]+/)?.[0], agentId: agentId?.toLowerCase(),
     pr: clean.match(/PR\s*#\d+/i)?.[0], ...timing(clean, now),
     warning: /异常|限额|失败|报错/.test(clean),
   };
@@ -66,7 +69,7 @@ export function items(text: string, topic: Topic, now: number) {
     if (!section || !bullet) continue;
     const row = parse(bullet, section, now);
     const parts = bullet.split(/、(?=[^、]*wks_)/);
-    if ((bullet.match(/wks_/g)?.length ?? 0) > 1 && parts.length > 1) {
+    if (parts.length > 1 && parts.every(part => /wks_[a-z0-9]+/.test(part))) {
       for (const part of parts) rows.push(parse(part.replace(/^\*\*.*?\*\*：/, ""), section, now));
     } else rows.push(row);
   }

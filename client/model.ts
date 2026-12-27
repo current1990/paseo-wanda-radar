@@ -1,3 +1,4 @@
+import type { Live } from "./live";
 import type { Item } from "../shared/radar";
 
 type Ref = { id: string; workspaceId?: string };
@@ -92,4 +93,16 @@ export function badge(items: Item[], flagged: readonly Ref[]) {
     tone: warning ? "warning" as const : handed ? "danger" as const : "success" as const,
     label: label.length > 20 ? label.slice(0, 19).join("") + "…" : label.join(""),
   };
+}
+
+const labels = {
+  error: { label: "会话异常", tone: "warning" },
+  permission: { label: "等待授权", tone: "danger" },
+  running: { label: "进行中", tone: "success" },
+  background: { label: "进行中 · 后台子任务", tone: "success" },
+} as const;
+
+// A normal unread completion belongs in the overview, not the row warning.
+export function workspaceBadge(items: Item[], live?: Live) {
+  return live ? labels[live] : badge(items, []);
 }
